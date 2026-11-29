@@ -13,6 +13,7 @@ const saved = JSON.parse(readFileSync(path.join(root, "..", "server", "data", "c
   settings: { range_low: number[]; range_high: number[] };
   errors: { set: string; value_rmse: number }[];
   gradient_check: Record<string, number>;
+  differential: { gradient_check: Record<string, number>; errors: { set: string; value_rmse: number; fx_vega_relative: number }[] };
 };
 const baseUrl = inject("apiBaseUrl");
 
@@ -56,6 +57,28 @@ describe("network that learned the three-factor PRDC (chapter 12.5)", () => {
     await expect(fetchPrdcSurrogate({ volatilityPct: 200 }, { baseUrl })).rejects.toMatchObject({ status: 400 });
     await expect(fetchPrdcSurrogate({ domesticShiftBp: 1000 }, { baseUrl })).rejects.toMatchObject({ status: 400 });
     await expect(fetchPrdcSurrogate({ foo: 1 } as never, { baseUrl })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("training on the derivatives too (differential machine learning, chapter 12.5)", () => {
+  it("the saved check of the derivative loss passes, and inside the range the vega and the value are better than with the value alone", async () => {
+    expect(Math.max(...Object.values(saved.differential.gradient_check))).toBeLessThan(1e-6);
+    const d = await fetchPrdcSurrogateSummary({ baseUrl });
+    expect(d.differential.errors.map((e) => e.set)).toEqual(d.errors.map((e) => e.set));
+    const inside = (rows: { set: string; value_rmse: number; fx_vega_relative: number }[]) => rows.find((e) => e.set === "in_range")!;
+    expect(inside(d.differential.errors).value_rmse).toBeLessThan(inside(d.errors).value_rmse);
+    expect(inside(d.differential.errors).fx_vega_relative).toBeLessThan(inside(d.errors).fx_vega_relative);
+    expect(d.curves.spot.differential_value.length).toBe(d.curves.spot.grid.length);
+  });
+
+  it("the request returns both networks beside rmql, row by row", async () => {
+    const d = await fetchPrdcSurrogate({}, { baseUrl });
+    expect(Number.isFinite(d.differential.value)).toBe(true);
+    expect(d.error.differential_value).toBeCloseTo(d.differential.value - d.exact.value, 6);
+    for (const r of d.derivatives) {
+      expect(r.differential_error).toBeCloseTo(r.differential - r.exact, 6);
+      expect(Number.isFinite(r.differential)).toBe(true);
+    }
   });
 });
 

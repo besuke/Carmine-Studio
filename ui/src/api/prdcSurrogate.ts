@@ -8,17 +8,22 @@ import { call, post, type Options } from "./p16";
 
 export interface PrdcSurrogateRequest { spot?: number; volatilityPct?: number; domesticShiftBp?: number; foreignShiftBp?: number }
 export type PrdcSurrogateInput = "spot" | "fx_volatility" | "domestic_shift" | "foreign_shift";
-export interface PrdcDerivativeRow { item: string; unit: string; order: 1 | 2; network: number; exact: number; error: number; relative: number | null }
+export interface PrdcDerivativeRow {
+  item: string; unit: string; order: 1 | 2; network: number; exact: number; error: number; relative: number | null;
+  /** the network trained on the value and the derivatives (differential machine learning) */
+  differential: number; differential_error: number; differential_relative: number | null;
+}
 export interface PrdcSurrogateResponse {
   inputs: { spot: number; volatilityPct: number; domesticShiftBp: number; foreignShiftBp: number };
   network: { value: number };
+  differential: { value: number };
   exact: { value: number };
-  error: { value: number; value_relative: number; value_over_notional: number };
+  error: { value: number; value_relative: number; value_over_notional: number; differential_value: number; differential_value_relative: number };
   derivatives: PrdcDerivativeRow[];
   in_range: Record<PrdcSurrogateInput, boolean>;
   warnings: string[];
   training_range: { low: number[]; high: number[] };
-  conventions: { network: string; network_derivative: string; exact: string; note: string };
+  conventions: { network: string; differential: string; network_derivative: string; exact: string; note: string };
   response: ResponseStamp;
 }
 
@@ -32,7 +37,8 @@ export interface PrdcSurrogateSummary {
   gradient_check: Record<string, number>;
   learning_curve: { epoch: number; train_mse: number; validation_mse: number }[];
   errors: PrdcErrorRow[];
-  curves: { spot: { grid: number[]; exact_value: number[]; network_value: number[]; exact_delta: number[]; network_delta: number[] } };
+  curves: { spot: { grid: number[]; exact_value: number[]; network_value: number[]; exact_delta: number[]; network_delta: number[]; differential_value: number[]; differential_delta: number[] } };
+  differential: { description: string; training_seconds: number; errors: PrdcErrorRow[]; learning_curve: { epoch: number; train_mse: number; validation_mse: number; train_derivative: number; validation_derivative: number }[] };
   engine: string;
   response: ResponseStamp;
 }

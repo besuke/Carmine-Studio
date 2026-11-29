@@ -74,6 +74,25 @@ grad_err <- vapply(1:100, function(i) {
 }, 0)
 record("the derivative with respect to the four inputs (backward pass) against central differences (largest difference / largest entry)", 100L, max(grad_err), 1e-6)
 
+# ---- the network trained on the derivatives too: the same machinery, the other weights --------------------------------------
+wd <- r$differential$weights
+nd <- list(w1 = as.matrix(wd$w1), b1 = as.numeric(wd$b1), w2 = as.matrix(wd$w2), b2 = as.numeric(wd$b2), w3 = matrix(as.numeric(wd$w3), ncol = 1L), b3 = as.numeric(wd$b3))
+forward_row_d <- function(xr) {
+  u <- (xr - mid) / half
+  a1 <- vapply(seq_along(nd$b1), \(j) tanh(sum(u * nd$w1[, j]) + nd$b1[j]), 0)
+  a2 <- vapply(seq_along(nd$b2), \(j) tanh(sum(a1 * nd$w2[, j]) + nd$b2[j]), 0)
+  (sum(a2 * nd$w3) + nd$b3) * PS_CACHE$sd * notional + PS_CACHE$mean * notional
+}
+own_d <- apply(xs[1:100, ], 1, forward_row_d); api_d <- apply(xs[1:100, ], 1, \(xr) ps_net(xr, PS_CACHE$net_d)$value)
+record("the differential network: the server's forward pass against a per-row forward written here (largest relative difference)", 100L, max(abs(own_d - api_d) / abs(own_d)), 1e-12)
+grad_err_d <- vapply(1:50, function(i) {
+  g <- ps_net(xs[i, ], PS_CACHE$net_d)$gradient
+  num <- vapply(1:4, function(j) { up <- xs[i, ]; dn <- xs[i, ]; h <- eps * half[j]; up[j] <- up[j] + h; dn[j] <- dn[j] - h; (forward_row_d(up) - forward_row_d(dn)) / (2 * h) }, 0)
+  max(abs(g - num)) / max(abs(g))
+}, 0)
+record("the differential network: the derivative with respect to the four inputs (backward pass) against central differences (largest difference / largest entry)", 50L, max(grad_err_d), 1e-6)
+record("the saved check of the derivative loss (the backward pass through the backward pass, against numerical gradients of the loss), from the training run", 6L, max(unlist(r$differential$gradient_check)), 1e-6)
+
 # ---- the network's second derivatives against three-point differences of its value ------------------------------------------
 sec_err <- vapply(1:50, function(i) {
   s2 <- ps_net_second(xs[i, ])
@@ -91,6 +110,14 @@ api_err <- vapply(1:20, function(i) {
   max(abs(d1 - g * unit) / (abs(g * unit) + 1e-9), abs(res$network$value - ps_net(xs[i, ])$value) / res$network$value)
 }, 0)
 record("the API's network value and first derivatives (in the displayed units) against the functions above (largest relative difference)", 20L, max(api_err), 1e-12)
+
+# ---- the differential network on fresh points: the vega error, against the recorded one --------------------------------------
+dv <- apply(xf <- draw(300L, lo, hi), 1, \(xr) ps_net(xr, PS_CACHE$net_d)$gradient[2])
+tv2 <- vapply(seq_len(nrow(xf)), \(i) { v <- p3_value(xf[i, 1], xf[i, 2], rho, domestic_shift = xf[i, 3], foreign_shift = xf[i, 4]); s <- v$sensitivity; s$d_npv[s$parameter == "fx_volatility"] }, 0)
+vega_rel <- sqrt(mean((dv - tv2)^2)) / sqrt(mean(tv2^2))
+rec_d <- r$differential$errors[r$differential$errors$set == "in_range", ]
+record("fresh points inside the range: the relative RMSE of the differential network's vega is within a factor 1.5 of that recorded at training", 300L, max(vega_rel / rec_d$fx_vega_relative, rec_d$fx_vega_relative / vega_rel) - 1, 0.5,
+       sprintf("vega relative RMSE %.2f%% (recorded %.2f%%)", 100 * vega_rel, 100 * rec_d$fx_vega_relative))
 
 # ---- fresh points inside the range against the recorded error -----------------------------------------------------------------
 xf <- draw(300L, lo, hi)

@@ -280,7 +280,7 @@ export const TOC: Part[] = [
         rows: [
           { sections: "12.1", topic: "複雑なモデルへの CNN 適用の共通の設計（入力、教師データ、範囲外の検証、フォールバック）", coverage: "対象外", rmql: "解説のみ" },
           { sections: "12.2〜12.4", topic: "Hull–White、MBS、CLO・CDO のトランシェへの応用", coverage: "対象外", rmql: "解説のみ。教師データには rmql の評価を使う想定" },
-          { sections: "12.5", topic: "CNN のサロゲートと自動微分（AAD）の比較：三因子 PRDC の PV と微分を学習したネットワークを、学習範囲の中と外で rmql の自動微分と比べる", coverage: "対応", rmql: "compute_prdc_three_factor_value（教師データと基準。1階微分は自動微分、2階微分は second_order = \"full\"）。学習はオフライン" },
+          { sections: "12.5", topic: "CNN のサロゲートと自動微分（AAD）の比較：三因子 PRDC の PV と微分を学習したネットワーク（PV だけ学習した版と、微分も教師にした差分学習 Differential ML の版）を、学習範囲の中と外で rmql の自動微分と比べる", coverage: "対応", rmql: "compute_prdc_three_factor_value（教師データと基準。1階微分は自動微分、2階微分は second_order = \"full\"）。学習はオフライン" },
         ],
         additions: [],
       },

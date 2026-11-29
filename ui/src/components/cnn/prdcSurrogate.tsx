@@ -55,21 +55,22 @@ export function PrdcSurrogateLive() {
           <div className="tiles">
             <Tile emphasis label="ネットワークの PV（円）" value={yen(d.network.value)} testId="prdc-network-value" note={`rmql の PV ${yen(d.exact.value)}`} />
             <Tile label="PV の誤差（ネットワーク − rmql）" value={`${d.error.value >= 0 ? "+" : "−"}${yen(Math.abs(d.error.value))}`} testId="prdc-value-error" note={`相対 ${sign(100 * d.error.value_relative, 3)}%、想定元本に対し ${sign(100 * d.error.value_over_notional, 3)}%`} />
+            <Tile label="PV の誤差（差分学習のネットワーク − rmql）" value={`${d.error.differential_value >= 0 ? "+" : "−"}${yen(Math.abs(d.error.differential_value))}`} testId="prdc-differential-error" note={`相対 ${sign(100 * d.error.differential_value_relative, 3)}%`} />
           </div>
           <div className="table-wrap">
             <table className="data">
-              <caption>微分：ネットワーク（バックワード）と rmql の自動微分</caption>
-              <thead><tr><th scope="col">項目</th><th scope="col">単位</th><th scope="col" className="num">ネットワーク</th><th scope="col" className="num">rmql（自動微分）</th><th scope="col" className="num">誤差</th><th scope="col" className="num">相対誤差</th></tr></thead>
+              <caption>微分：rmql の自動微分と、2 つのネットワーク（バックワード）</caption>
+              <thead><tr><th scope="col">項目</th><th scope="col">単位</th><th scope="col" className="num">rmql（自動微分）</th><th scope="col" className="num">PV だけ学習</th><th scope="col" className="num">相対誤差</th><th scope="col" className="num">差分学習</th><th scope="col" className="num">相対誤差</th></tr></thead>
               <tbody>
                 {d.derivatives.map((r) => (
                   <tr key={r.item} data-testid={`prdc-derivative-${r.order}`}>
-                    <th scope="row">{r.item}</th><td>{r.unit}</td><td className="num">{yen(r.network)}</td><td className="num">{yen(r.exact)}</td><td className="num">{yen(r.error)}</td><td className="num">{percent(r.relative)}</td>
+                    <th scope="row">{r.item}</th><td>{r.unit}</td><td className="num">{yen(r.exact)}</td><td className="num">{yen(r.network)}</td><td className="num">{percent(r.relative)}</td><td className="num">{yen(r.differential)}</td><td className="num">{percent(r.differential_relative)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
-          <p className="note">{d.conventions.network}。{d.conventions.network_derivative}。　<Tag id={d.response.request_id} /></p>
+          <p className="note">{d.conventions.network}。{d.conventions.differential}。{d.conventions.network_derivative}。　<Tag id={d.response.request_id} /></p>
         </>
       ) : null}
     </>
@@ -91,7 +92,7 @@ export function PrdcSurrogateResults() {
   return (
     <>
       <p className="note">学習：{d.settings.n_train.toLocaleString("ja-JP")} 点（rmql の評価が教師）、検証 {d.settings.n_validation.toLocaleString("ja-JP")} 点、全結合 4-{d.settings.hidden}-{d.settings.hidden}-1（{d.settings.activation}）、{d.settings.optimizer}、{d.settings.epochs.toLocaleString("ja-JP")} エポック、乱数の種 {d.meta.seed}（{d.meta.generated.slice(0, 10)}）。
-        教師データの作成（{(d.settings.n_train + d.settings.n_validation + d.settings.n_test).toLocaleString("ja-JP")} 回の評価）に {d.meta.teacher_seconds.toFixed(0)} 秒、学習に {d.meta.training_seconds.toFixed(0)} 秒。
+        差分学習のネットワークは、同じ初期値・同じデータで、PV と 4 つの 1 階微分に合わせて学習した（学習 {d.differential.training_seconds.toFixed(0)} 秒）。教師データの作成（{(d.settings.n_train + d.settings.n_validation + d.settings.n_test).toLocaleString("ja-JP")} 回の評価）に {d.meta.teacher_seconds.toFixed(0)} 秒、学習に {d.meta.training_seconds.toFixed(0)} 秒。
         勾配の数値チェック（解析的な勾配と中心差分の差、最大の成分に対する比）の最大は {sci(Math.max(...Object.values(d.gradient_check)))} でした。</p>
       <LineChart title="学習曲線（平均二乗誤差、標準化した PV の単位）" origin={DATE} xMin={0} xMax={d.settings.epochs} xTicks={lcTicks} xLabel="エポック" yLabel="MSE"
         series={[
@@ -102,22 +103,24 @@ export function PrdcSurrogateResults() {
       <LineChart title={`PV（想定元本に対する比）をスポットに対して：学習範囲は ${lo[0]}〜${hi[0]} 円。範囲の外で、ネットワークは rmql から離れる`} origin={DATE} xMin={90} xMax={220} xTicks={xTicks} xLabel="FXスポット（円）" yLabel="PV / 想定元本"
         series={[
           { key: "ex", label: "rmql", color: "var(--text)", points: pts(c.exact_value) },
-          { key: "nn", label: "ネットワーク", color: "var(--series-1)", dashed: true, points: pts(c.network_value) },
+          { key: "nn", label: "PV だけ学習", color: "var(--series-1)", dashed: true, points: pts(c.network_value) },
+          { key: "dm", label: "差分学習", color: "var(--series-3)", dashed: true, points: pts(c.differential_value) },
         ]}
         markers={[{ x: lo[0], label: "学習範囲の下限" }, { x: hi[0], label: "学習範囲の上限" }]}
         formatY={(y) => y.toFixed(3)} formatTick={(y) => y.toFixed(2)} footer={<span className="muted">他の入力は、FX ボラティリティ 12%、金利のシフトなし</span>} />
       <LineChart title="スポットのデルタ：ネットワークの入力に対する微分（バックワード）と、rmql の自動微分" origin={DATE} xMin={90} xMax={220} xTicks={xTicks} xLabel="FXスポット（円）" yLabel="デルタ / 想定元本"
         series={[
           { key: "ex", label: "rmql（自動微分）", color: "var(--text)", points: pts(c.exact_delta) },
-          { key: "nn", label: "ネットワークのデルタ", color: "var(--series-2)", dashed: true, points: pts(c.network_delta) },
+          { key: "nn", label: "PV だけ学習のデルタ", color: "var(--series-2)", dashed: true, points: pts(c.network_delta) },
+          { key: "dm", label: "差分学習のデルタ", color: "var(--series-3)", dashed: true, points: pts(c.differential_delta) },
         ]}
         markers={[{ x: lo[0], label: "学習範囲の下限" }, { x: hi[0], label: "学習範囲の上限" }]}
         formatY={(y) => y.toExponential(1)} formatTick={(y) => y.toExponential(1)} />
       <div className="table-wrap">
         <table className="data">
           <caption>誤差。PV は想定元本に対する比の RMSE、微分は rmql の自動微分に対する RMSE の相対値。範囲の中は検証に使っていない {d.settings.n_test.toLocaleString("ja-JP")} 点、外は 1 つの入力だけ範囲を外した 300 点</caption>
-          <thead><tr><th scope="col">集合</th><th scope="col" className="num">PV の RMSE</th><th scope="col" className="num">デルタ</th><th scope="col" className="num">ベガ</th><th scope="col" className="num">円金利 DV01</th><th scope="col" className="num">外貨金利 DV01</th></tr></thead>
-          <tbody>{d.errors.map((e) => <tr key={e.set}><th scope="row">{e.label}</th><td className="num">{sci(e.value_rmse)}</td><td className="num">{rel(e.spot_delta_relative)}</td><td className="num">{rel(e.fx_vega_relative)}</td><td className="num">{rel(e.domestic_dv01_relative)}</td><td className="num">{rel(e.foreign_dv01_relative)}</td></tr>)}</tbody>
+          <thead><tr><th scope="col">集合</th><th scope="col">学習</th><th scope="col" className="num">PV の RMSE</th><th scope="col" className="num">デルタ</th><th scope="col" className="num">ベガ</th><th scope="col" className="num">円金利 DV01</th><th scope="col" className="num">外貨金利 DV01</th></tr></thead>
+          <tbody>{d.errors.flatMap((e, i) => [[e, "PV だけ"], [d.differential.errors[i], "差分学習"]] as const).map(([e, kind], k) => <tr key={`${e.set}-${kind}`} data-testid={`prdc-error-${kind === "PV だけ" ? "value" : "differential"}`}>{k % 2 === 0 ? <th scope="row" rowSpan={2}>{e.label}</th> : null}<td>{kind}</td><td className="num">{sci(e.value_rmse)}</td><td className="num">{rel(e.spot_delta_relative)}</td><td className="num">{rel(e.fx_vega_relative)}</td><td className="num">{rel(e.domestic_dv01_relative)}</td><td className="num">{rel(e.foreign_dv01_relative)}</td></tr>)}</tbody>
         </table>
       </div>
     </>

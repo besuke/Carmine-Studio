@@ -14,6 +14,10 @@
 #           scaled to [-1, 1] by the training range.
 #   output  the value of the note over its notional (1e8 yen), standardized by the mean and the standard deviation of the training set.
 #   net     4 -> 32 -> 32 -> 1, tanh, full-batch Adam on the mean squared error of the value alone (the derivatives are not trained on).
+#   differential  the same network from the same initial weights and the same data, trained on the value AND on the four derivatives
+#           (differential machine learning, Huge-Savine 2020): the loss is the mean squared error of the value plus that of the
+#           derivatives, each derivative scaled by its own size. The derivatives are rmql's automatic differentiation, which the teacher
+#           returns for free. The gradient of the derivative part of the loss is the backward pass through the network's own backward pass.
 #   teacher the value, the spot delta, the FX vega and the parallel DV01 of each curve (per unit of the shift), by automatic
 #           differentiation, one valuation per point.
 
@@ -102,6 +106,54 @@ check <- check_gradients()
 cat("gradient check (largest difference / largest entry):", paste(names(check), signif(check, 3), collapse = ", "), "\n")
 stopifnot(max(check) < 1e-6)
 
+# ---- differential training: the loss on the network's own derivative with respect to the input ----------------------
+# g = dy/du of the network, by the backward pass: s2 = (1 - a2^2) * w3, t1 = s2 W2', s1 = (1 - a1^2) * t1, g = s1 W1'. The loss on g is
+# sum_j lam_j mean((g_j - G_j)^2); its gradient in the parameters is the backward pass through these four lines.
+input_gradient <- function(p, u) {
+  fw <- forward(p, u)
+  s2 <- (1 - fw$a2^2) * matrix(as.vector(p$w3), nrow(u), hidden, byrow = TRUE)
+  t1 <- s2 %*% t(p$w2)
+  s1 <- (1 - fw$a1^2) * t1
+  list(fw = fw, s2 = s2, t1 = t1, s1 = s1, g = s1 %*% t(p$w1))
+}
+loss_gradient <- function(p, u, G, lam) sum(lam * colMeans((input_gradient(p, u)$g - G)^2))
+backward_gradient <- function(p, u, G, lam) {
+  k <- input_gradient(p, u); n <- nrow(u); a1 <- k$fw$a1; a2 <- k$fw$a2
+  e <- 2 * sweep(k$g - G, 2, lam, "*") / n                  # dL/dg
+  dw1 <- t(e) %*% k$s1                                       # g = s1 W1'
+  ds1 <- e %*% p$w1
+  dt1 <- ds1 * (1 - a1^2)                                    # s1 = (1 - a1^2) * t1
+  da1 <- ds1 * k$t1 * (-2 * a1)
+  dw2 <- t(dt1) %*% k$s2                                     # t1 = s2 W2'
+  ds2 <- dt1 %*% p$w2
+  dw3 <- colSums(ds2 * (1 - a2^2))                           # s2 = (1 - a2^2) * w3
+  da2 <- ds2 * matrix(as.vector(p$w3), n, hidden, byrow = TRUE) * (-2 * a2)
+  dz2 <- da2 * (1 - a2^2)                                    # a2 = tanh(z2), z2 = a1 W2 + b2
+  dw2 <- dw2 + t(a1) %*% dz2; db2 <- colSums(dz2)
+  da1 <- da1 + dz2 %*% t(p$w2)
+  dz1 <- da1 * (1 - a1^2)                                    # a1 = tanh(z1), z1 = u W1 + b1
+  dw1 <- dw1 + t(u) %*% dz1; db1 <- colSums(dz1)
+  list(w1 = dw1, b1 = db1, w2 = dw2, b2 = db2, w3 = matrix(dw3), b3 = 0)
+}
+check_gradient_loss <- function(eps = 1e-6) {
+  set.seed(2)
+  u <- matrix(runif(8 * 4, -1, 1), 8, 4); G <- matrix(rnorm(8 * 4), 8, 4); lam <- c(0.3, 1, 2, 0.5)
+  p <- init_params(9L); p$b1 <- rnorm(hidden, 0, 0.1); p$b2 <- rnorm(hidden, 0, 0.1); p$b3 <- 0.1
+  g <- backward_gradient(p, u, G, lam)
+  vapply(names(p), function(name) {
+    base <- p[[name]]
+    num <- vapply(seq_along(base), function(i) {
+      up <- p; up[[name]][i] <- base[i] + eps
+      dn <- p; dn[[name]][i] <- base[i] - eps
+      (loss_gradient(up, u, G, lam) - loss_gradient(dn, u, G, lam)) / (2 * eps)
+    }, 0)
+    max(abs(as.vector(g[[name]]) - num)) / max(abs(as.vector(g[[name]])), 1e-12)
+  }, 0)
+}
+check_diff <- check_gradient_loss()
+cat("gradient check of the derivative loss (largest difference / largest entry):", paste(names(check_diff), signif(check_diff, 3), collapse = ", "), "\n")
+stopifnot(max(check_diff[names(check_diff) != "b3"]) < 1e-6)
+
 # ---- data and training --------------------------------------------------------------------------------------------
 set.seed(seed)
 t_data <- Sys.time()
@@ -112,6 +164,9 @@ cat(sprintf("teacher data: %d valuations with their derivatives in %.0f s\n", n_
 y_mean <- mean(tr_train$value); y_sd <- sd(tr_train$value)
 y_train <- (tr_train$value - y_mean) / y_sd; y_val <- (tr_val$value - y_mean) / y_sd
 u_train <- scale_in(x_train); u_val <- scale_in(x_val)
+# the derivative targets in the network's own units: d(standardized value) / d(scaled input), and the weight of each derivative (its own size)
+G_train <- sweep(tr_train$grad, 2, half, "*") / y_sd; G_val <- sweep(tr_val$grad, 2, half, "*") / y_sd
+lam <- 0.25 / colMeans(G_train^2)
 
 # the network's value over the notional and its derivatives with respect to the four inputs, per unit of each input
 predict <- function(p, x) {
@@ -138,12 +193,33 @@ for (epoch in seq_len(epochs)) {
 }
 elapsed <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
 
+# ---- the same network trained on the value and on the derivatives (differential machine learning) ------------------------
+pd <- init_params(seed)                                  # the same initial weights
+md <- lapply(pd, \(a) a * 0); vd <- md
+curve_d <- list()
+t0 <- Sys.time()
+for (epoch in seq_len(epochs)) {
+  g1 <- backward(pd, u_train, y_train); g2 <- backward_gradient(pd, u_train, G_train, lam)
+  lr <- lr0 * (0.02 + 0.98 * 0.5 * (1 + cos(pi * epoch / epochs)))
+  for (nm in names(pd)) {
+    gg <- g1[[nm]] + g2[[nm]]
+    md[[nm]] <- beta1 * md[[nm]] + (1 - beta1) * gg
+    vd[[nm]] <- beta2 * vd[[nm]] + (1 - beta2) * gg^2
+    pd[[nm]] <- pd[[nm]] - lr * (md[[nm]] / (1 - beta1^epoch)) / (sqrt(vd[[nm]] / (1 - beta2^epoch)) + 1e-8)
+  }
+  if (epoch %% 50 == 0 || epoch == 1) curve_d[[length(curve_d) + 1L]] <- list(epoch = epoch, train_mse = loss_of(pd, u_train, y_train), validation_mse = loss_of(pd, u_val, y_val),
+                                                                         train_derivative = loss_gradient(pd, u_train, G_train, lam), validation_derivative = loss_gradient(pd, u_val, G_val, lam))
+  if (epoch %% 1000 == 0) cat(sprintf("differential, epoch %d: value %.3e, derivative %.3e (validation %.3e, %.3e)\n", epoch, curve_d[[length(curve_d)]]$train_mse,
+                                       curve_d[[length(curve_d)]]$train_derivative, curve_d[[length(curve_d)]]$validation_mse, curve_d[[length(curve_d)]]$validation_derivative))
+}
+elapsed_d <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+
 # ---- errors: in the range, and out of it one input at a time ------------------------------------------------------
 # The errors of the derivatives are in the units of the notional (yen per notional per unit of the input), and the relative error is
 # the root mean square error over the root mean square of the exact derivative.
 grad_names <- c("spot_delta", "fx_vega", "domestic_dv01", "foreign_dv01")
-errors <- function(x, tr) {
-  pr <- predict(p, x)
+errors <- function(x, tr, net) {
+  pr <- predict(net, x)
   e <- list(n = nrow(x), value_rmse = sqrt(mean((pr$value - tr$value)^2)), value_max_abs = max(abs(pr$value - tr$value)), value_mean = mean(tr$value))
   for (j in 1:4) {
     e[[paste0(grad_names[j], "_rmse")]] <- sqrt(mean((pr$grad[, j] - tr$grad[, j])^2))
@@ -161,19 +237,20 @@ sets <- list(
 )
 labels <- c(in_range = "学習範囲の中", spot_high = "スポットが高い（190〜220 円）", spot_low = "スポットが低い（90〜110 円）", volatility_high = "FX ボラティリティが高い（25〜35%）",
             domestic_shift_high = "円金利が上がる（+2〜+4%）", foreign_shift_high = "外貨金利が上がる（+2〜+4%）")
-error_table <- lapply(names(sets), function(k) {
-  tr <- if (k == "in_range") tr_test else teacher(sets[[k]])
-  c(list(set = k, label = unname(labels[k])), errors(sets[[k]], tr))
-})
-for (e in error_table) cat(sprintf("%-20s value RMSE %.2e, delta %.1f%%, vega %.1f%%, domestic DV01 %.1f%%, foreign DV01 %.1f%%\n", e$set, e$value_rmse,
+truth <- lapply(names(sets), function(k) if (k == "in_range") tr_test else teacher(sets[[k]]))
+table_of <- function(net) lapply(seq_along(sets), function(i) c(list(set = names(sets)[i], label = unname(labels[names(sets)[i]])), errors(sets[[i]], truth[[i]], net)))
+error_table <- table_of(p); error_table_d <- table_of(pd)
+show <- function(tab, name) for (e in tab) cat(sprintf("%-13s %-20s value RMSE %.2e, delta %.1f%%, vega %.1f%%, domestic DV01 %.1f%%, foreign DV01 %.1f%%\n", name, e$set, e$value_rmse,
                                     100 * e$spot_delta_relative, 100 * e$fx_vega_relative, 100 * e$domestic_dv01_relative, 100 * e$foreign_dv01_relative))
+show(error_table, "value only"); show(error_table_d, "differential")
 
 # ---- the curve along the spot, the others at the base point (150, 12%, 0, 0): the value and the delta -----------------
 base <- c(150, 0.12, 0, 0)
 grid <- seq(90, 220, length.out = 53)
 xg <- matrix(rep(base, each = length(grid)), length(grid)); xg[, 1] <- grid
-tg <- teacher(xg); pg <- predict(p, xg)
-curves <- list(spot = list(grid = grid, exact_value = tg$value, network_value = pg$value, exact_delta = tg$grad[, 1], network_delta = pg$grad[, 1]))
+tg <- teacher(xg); pg <- predict(p, xg); pgd <- predict(pd, xg)
+curves <- list(spot = list(grid = grid, exact_value = tg$value, network_value = pg$value, exact_delta = tg$grad[, 1], network_delta = pg$grad[, 1],
+                           differential_value = pgd$value, differential_delta = pgd$grad[, 1]))
 
 out <- list(
   meta = list(script = "server/scripts/cnn/train_prdc_surrogate.R", rmql_version = as.character(packageVersion("rmql")), generated = format(Sys.time(), "%Y-%m-%d %H:%M:%S"), seed = seed,
@@ -183,9 +260,14 @@ out <- list(
                   correlation = as.list(setNames(rho, c("domesticForeign", "domesticFx", "foreignFx"))), base_point = setNames(as.list(base), names_in)),
   gradient_check = as.list(check),
   weights = lapply(p, \(a) if (is.matrix(a)) lapply(seq_len(nrow(a)), \(i) a[i, ]) else as.list(a)),
-  learning_curve = curve, errors = error_table, curves = curves
+  learning_curve = curve, errors = error_table, curves = curves,
+  differential = list(
+    description = "the same network, the same initial weights and data, trained on the value and on the four derivatives (differential machine learning)",
+    training_seconds = elapsed_d, derivative_weights = as.list(setNames(lam, names_in)), gradient_check = as.list(check_diff),
+    weights = lapply(pd, \(a) if (is.matrix(a)) lapply(seq_len(nrow(a)), \(i) a[i, ]) else as.list(a)),
+    learning_curve = curve_d, errors = error_table_d)
 )
 dir.create(file.path("server", "data", "cnn"), recursive = TRUE, showWarnings = FALSE)
 path <- file.path("server", "data", "cnn", "prdc_surrogate_results.json")
 write_json(out, path, auto_unbox = TRUE, digits = NA, pretty = FALSE, na = "null")
-cat(sprintf("written: %s (%.0f KB); training took %.0f s\n", normalizePath(path, winslash = "/"), file.size(path) / 1024, elapsed))
+cat(sprintf("written: %s (%.0f KB); training took %.0f s (value only) and %.0f s (differential)\n", normalizePath(path, winslash = "/"), file.size(path) / 1024, elapsed, elapsed_d))
