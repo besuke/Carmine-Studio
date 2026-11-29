@@ -1,0 +1,8 @@
+"check","cases","worst","tolerance","passed","note"
+"rmql's first derivatives (spot, FX volatility, domestic and foreign parallel DV01) by automatic differentiation against central differences of the value (largest relative difference)",30,7.39908528194198e-06,1e-05,TRUE,""
+"rmql's gamma by second-order automatic differentiation against a three-point difference of the value (largest relative difference)",10,4.91076361058857e-05,1e-04,TRUE,""
+"the server's forward pass against a per-row forward written here (largest relative difference)",200,1.59132064568677e-16,1e-12,TRUE,""
+"the derivative with respect to the four inputs (backward pass) against central differences (largest difference / largest entry)",100,3.18281943643494e-09,1e-06,TRUE,""
+"the network's gamma and volga (the difference of its own gradient) against three-point differences of its value (largest relative difference)",50,2.14197809055937e-05,0.001,TRUE,""
+"the API's network value and first derivatives (in the displayed units) against the functions above (largest relative difference)",20,5.39868738703148e-16,1e-12,TRUE,""
+"fresh points inside the range: the RMSE of the value is within a factor 1.5 of that recorded at training",300,0.0378162462346012,0.5,TRUE,"value RMSE 2.91e-04 (recorded 2.80e-04)"

@@ -69,7 +69,7 @@ export const CHAPTERS_LIST: NumberedChapter[] = [
   merge(11, "CNNによる国債カーブ予測", "/enterprise/cnn-fundamentals", ["CNN-1"],
     "畳み込みのフォワードとバックワードの式から、国債カーブの翌月予測（1D-CNN とランダムウォーク・リッジ回帰の比較）と、予測したカーブでの債券の損益を rmql で評価するところまでを操作できる"),
   merge(12, "CNNによるモデルキャリブレーションと近似の設計（Hull–White・MBS・CLO）", "/enterprise/cnn-applications", ["CNN-2"],
-    "Hull–White、MBS、CLO・CDO のトランシェを CNN で近似する場合の設計と、自動微分との比較を解説する（画面での計算はありません）"),
+    "Hull–White、MBS、CLO・CDO のトランシェを CNN で近似する場合の設計と、自動微分との比較を解説する。12.5 では、三因子 PRDC の PV と微分を学習したネットワークを、rmql の自動微分と比べられる"),
   merge(13, "ルックバック・転換社債（MSCB）", "/enterprise/lookback-convertible", ["LC-1"],
     "明日からの価値のために、今日までの何を覚えておくか：ルックバックの最小値、転換価額（リセット）を持ち越す状態として、次元を縮約して評価する計算を扱う"),
   merge(14, "MBSのプリペイメント・早期償還型PRDC（TARN）", "/enterprise/mbs-prdc", ["MP-1", "II-9"],

@@ -276,11 +276,11 @@ export const TOC: Part[] = [
         route: "/enterprise/cnn-applications",
         routeNote: "Hull–White、MBS、CLO・CDO のトランシェを CNN で近似する場合の設計と、自動微分との比較を解説する",
         source: "Carmine-Studio の独自の章（Coral-Book に対応する章はない）",
-        operations: ["解説のみ（画面での計算はありません）"],
+        operations: ["PRDC（三因子）の PV を学習したネットワークの値と微分を、rmql の自動微分と比べる（12.5）。他の節は解説のみ"],
         rows: [
           { sections: "12.1", topic: "複雑なモデルへの CNN 適用の共通の設計（入力、教師データ、範囲外の検証、フォールバック）", coverage: "対象外", rmql: "解説のみ" },
           { sections: "12.2〜12.4", topic: "Hull–White、MBS、CLO・CDO のトランシェへの応用", coverage: "対象外", rmql: "解説のみ。教師データには rmql の評価を使う想定" },
-          { sections: "12.5", topic: "CNN のサロゲートと自動微分（AAD）の比較", coverage: "対象外", rmql: "解説のみ" },
+          { sections: "12.5", topic: "CNN のサロゲートと自動微分（AAD）の比較：三因子 PRDC の PV と微分を学習したネットワークを、学習範囲の中と外で rmql の自動微分と比べる", coverage: "対応", rmql: "compute_prdc_three_factor_value（教師データと基準。1階微分は自動微分、2階微分は second_order = \"full\"）。学習はオフライン" },
         ],
         additions: [],
       },
