@@ -113,3 +113,71 @@ prdc_surrogate_summary <- function() {
   r$engine <- paste("rmql", as.character(utils::packageVersion("rmql")))
   r
 }
+
+# The same four inputs, valued by rmql with automatic differentiation: the value, the four first derivatives and the three second
+# derivatives of one valuation (second_order = "full"), set against central differences of the value alone (8 valuations for the
+# first derivatives) and against the network. The times are the wall-clock times of each route on this server (one run each).
+#
+# POST /api/cnn/prdc-ad  {"spot": 150, "volatilityPct": 12, "domesticShiftBp": 0, "foreignShiftBp": 0}
+PS_STEPS <- c(spot = 1.5e-2, volatility = 1e-4, domestic = 1e-5, foreign = 1e-5)   # the widths of the central differences
+
+prdc_ad_compute <- function(body = list()) {
+  if (!is.list(body)) p16_bad("本文は JSON のオブジェクトにしてください")
+  p16_unknown(body, c("spot", "volatilityPct", "domesticShiftBp", "foreignShiftBp"))
+  spot <- p16_num(body$spot, "FXスポット（円）", 50, 400, 150)
+  vol <- p16_num(body$volatilityPct, "FXボラティリティ（%）", 1, 80, 12) / 100
+  dshift <- p16_num(body$domesticShiftBp, "円金利のシフト（bp）", -500, 500, 0) / 1e4
+  fshift <- p16_num(body$foreignShiftBp, "外貨金利のシフト（bp）", -500, 500, 0) / 1e4
+  ps_results()
+  x <- c(spot, vol, dshift, fshift)
+  rho <- PS_CACHE$rho
+
+  secs <- function(t0) as.numeric(difftime(Sys.time(), t0, units = "secs"))
+  t0 <- Sys.time()
+  base <- p16_rmql(p3_value(spot, vol, rho, domestic_shift = dshift, foreign_shift = fshift, second_order = "full"))
+  t_ad <- secs(t0)
+  s <- base$sensitivity; at <- function(p) s$d_npv[s$parameter == p]; cs <- base$curve_sensitivity
+  d2 <- p3_pairs(base$second_order)
+  ad1 <- c(at("spot"), at("fx_volatility"), sum(cs$npv_per_bp[cs$curve == "domestic"]) * 1e4, sum(cs$npv_per_bp[cs$curve == "foreign"]) * 1e4)
+  ad2 <- c(p3_h(d2, "spot", "spot"), p3_h(d2, "spot", "fx_volatility"), p3_h(d2, "fx_volatility", "fx_volatility"))
+
+  value_at <- function(y) p3_npv(y[1], y[2], rho, domestic_shift = y[3], foreign_shift = y[4])
+  t0 <- Sys.time()
+  fd1 <- p16_rmql(vapply(1:4, \(j) {
+    up <- x; dn <- x; up[j] <- up[j] + PS_STEPS[j]; dn[j] <- dn[j] - PS_STEPS[j]
+    (value_at(up) - value_at(dn)) / (2 * PS_STEPS[j])
+  }, 0))
+  t_fd <- secs(t0)
+  t0 <- Sys.time()
+  net <- ps_net(x); net2 <- ps_net_second(x)
+  t_net <- secs(t0)
+
+  rows <- list(   # name, unit, factor to the displayed unit, AD, finite difference, network
+    list("デルタ（FXスポット）", "円／（FX 1円）", 1, ad1[1], fd1[1], net$gradient[1]),
+    list("ベガ（FXボラティリティ）", "円／（ボラ 1%）", 0.01, ad1[2], fd1[2], net$gradient[2]),
+    list("円金利 DV01（平行）", "円／（1bp）", 1e-4, ad1[3], fd1[3], net$gradient[3]),
+    list("外貨金利 DV01（平行）", "円／（1bp）", 1e-4, ad1[4], fd1[4], net$gradient[4]),
+    list("ガンマ", "円／（FX 1円）²", 1, ad2[1], NA_real_, net2$spot),
+    list("Vanna", "円／（FX 1円 × ボラ 1%）", 0.01, ad2[2], NA_real_, net2$vanna),
+    list("ボルガ", "円／（ボラ 1%）²", 1e-4, ad2[3], NA_real_, net2$volga))
+  nul <- function(v) if (is.na(v)) NULL else v
+  derivatives <- lapply(seq_along(rows), \(i) {
+    r <- rows[[i]]
+    list(item = r[[1]], unit = r[[2]], order = if (i <= 4) 1L else 2L, automatic_differentiation = r[[4]] * r[[3]],
+         finite_difference = nul(r[[5]] * r[[3]]), network = r[[6]] * r[[3]])
+  })
+  inside <- x >= PS_CACHE$lo - 1e-12 & x <= PS_CACHE$hi + 1e-12
+  list(
+    inputs = list(spot = spot, volatilityPct = 100 * vol, domesticShiftBp = 1e4 * dshift, foreignShiftBp = 1e4 * fshift),
+    value = base$summary$value,
+    derivatives = derivatives,
+    cost = list(
+      automatic_differentiation = list(valuations = 1L, seconds = t_ad, note = "1 回の評価で、PV、4 つの 1 階微分、3 つの 2 階微分"),
+      finite_difference = list(valuations = 8L, seconds = t_fd, note = "4 つの 1 階微分だけ。各変数を上下に動かす中心差分で 8 回の評価。2 階微分はさらに評価が要る"),
+      network = list(valuations = 0L, seconds = t_net, note = "学習済みの重みでの計算。学習に別途 100 秒ほど")),
+    in_range = all(inside),
+    conventions = list(
+      automatic_differentiation = "rmql の三因子 PRDC の閉じた式。1 階微分は 1 回の評価での自動微分、2 階微分は second_order = 'full'",
+      finite_difference = "PV だけを使った中心差分（幅：スポット 0.015 円、ボラ 0.01%、金利 0.1bp）",
+      seconds = "所要時間はこのサーバーでの 1 回分の実測（回ごとにばらつく）"))
+}

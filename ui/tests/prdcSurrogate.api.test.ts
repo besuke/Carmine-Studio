@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, inject, it } from "vitest";
-import { fetchPrdcSurrogate, fetchPrdcSurrogateSummary } from "../src/api/prdcSurrogate";
+import { fetchPrdcAd, fetchPrdcSurrogate, fetchPrdcSurrogateSummary } from "../src/api/prdcSurrogate";
 
 // Chapter 12.5: a network that learned the three-factor PRDC value, against rmql's automatic differentiation. The saved results
 // are the offline script's (server/scripts/cnn/train_prdc_surrogate.R). The checks are of structure and consistency, and of the
@@ -56,5 +56,31 @@ describe("network that learned the three-factor PRDC (chapter 12.5)", () => {
     await expect(fetchPrdcSurrogate({ volatilityPct: 200 }, { baseUrl })).rejects.toMatchObject({ status: 400 });
     await expect(fetchPrdcSurrogate({ domesticShiftBp: 1000 }, { baseUrl })).rejects.toMatchObject({ status: 400 });
     await expect(fetchPrdcSurrogate({ foo: 1 } as never, { baseUrl })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe("automatic differentiation on the same four inputs (chapter 12.5)", () => {
+  it("one valuation gives seven derivatives; the finite differences agree with the first-order ones", async () => {
+    const d = await fetchPrdcAd({}, { baseUrl });
+    expect(d.derivatives.map((r) => r.order)).toEqual([1, 1, 1, 1, 2, 2, 2]);
+    for (const r of d.derivatives.filter((x) => x.order === 1)) {
+      expect(r.finite_difference).not.toBeNull();
+      expect(Math.abs(r.finite_difference! - r.automatic_differentiation) / Math.abs(r.automatic_differentiation)).toBeLessThan(1e-4);
+    }
+    for (const r of d.derivatives.filter((x) => x.order === 2)) expect(r.finite_difference).toBeNull();
+    expect(d.cost.automatic_differentiation.valuations).toBe(1);
+    expect(d.cost.finite_difference.valuations).toBe(8);
+    expect(d.in_range).toBe(true);
+    expect(d.response.request_id).toBeTruthy();
+  });
+
+  it("its derivatives are the ones the network is compared with, and it rejects out-of-range requests", async () => {
+    const ad = await fetchPrdcAd({ spot: 140, volatilityPct: 10 }, { baseUrl });
+    const sg = await fetchPrdcSurrogate({ spot: 140, volatilityPct: 10 }, { baseUrl });
+    ad.derivatives.forEach((r, i) => {
+      expect(r.automatic_differentiation).toBeCloseTo(sg.derivatives[i].exact, 4);
+      expect(r.network).toBeCloseTo(sg.derivatives[i].network, 4);
+    });
+    await expect(fetchPrdcAd({ spot: 0 }, { baseUrl })).rejects.toMatchObject({ status: 400 });
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "../../api/client";
-import { fetchPrdcSurrogate, fetchPrdcSurrogateSummary, type PrdcSurrogateRequest, type PrdcSurrogateSummary } from "../../api/prdcSurrogate";
+import { fetchPrdcAd, fetchPrdcSurrogate, fetchPrdcSurrogateSummary, type PrdcSurrogateRequest, type PrdcSurrogateSummary } from "../../api/prdcSurrogate";
 import { LineChart } from "../LineChart";
 import { CallState, Num, Status, Tag, Tile, sign, useCall } from "../p16Common";
 
@@ -120,6 +120,55 @@ export function PrdcSurrogateResults() {
           <tbody>{d.errors.map((e) => <tr key={e.set}><th scope="row">{e.label}</th><td className="num">{sci(e.value_rmse)}</td><td className="num">{rel(e.spot_delta_relative)}</td><td className="num">{rel(e.fx_vega_relative)}</td><td className="num">{rel(e.domestic_dv01_relative)}</td><td className="num">{rel(e.foreign_dv01_relative)}</td></tr>)}</tbody>
         </table>
       </div>
+    </>
+  );
+}
+
+/** The same four inputs valued by rmql with automatic differentiation: the derivatives, the number of valuations and the time of each route. */
+export function PrdcAdLive() {
+  const [spot, setSpot] = useState(150);
+  const [vol, setVol] = useState(12);
+  const [dshift, setDshift] = useState(0);
+  const [fshift, setFshift] = useState(0);
+  const request: PrdcSurrogateRequest = { spot, volatilityPct: vol, domesticShiftBp: dshift, foreignShiftBp: fshift };
+  const call = useCall(request, (r, o) => fetchPrdcAd(r, o));
+  const d = call.data;
+  const ms = (x: number) => `${(1000 * x).toFixed(0)} ms`;
+  return (
+    <>
+      <div className="controls" role="group" aria-label="自動微分の入力" data-section="prdc-ad">
+        <Num label="FXスポット（円）" value={spot} min={50} max={400} step={5} onChange={setSpot} width="5em" />
+        <Num label="FXボラティリティ（%）" value={vol} min={1} max={80} step={1} onChange={setVol} width="5em" />
+        <Num label="円金利のシフト（bp）" value={dshift} min={-500} max={500} step={10} onChange={setDshift} width="5em" />
+        <Num label="外貨金利のシフト（bp）" value={fshift} min={-500} max={500} step={10} onChange={setFshift} width="5em" />
+        <CallState call={call} />
+      </div>
+      <Status call={call} label={d ? "rmql の自動微分（1 回の評価）、有限差分（PV だけを 8 回）、学習済みのネットワークの 3 通りを並べる" : ""} />
+      {d ? (
+        <>
+          <div className="tiles">
+            <Tile emphasis label="PV（円）" value={yen(d.value)} testId="prdc-ad-value" />
+            <Tile label="自動微分" value={`${d.cost.automatic_differentiation.valuations} 回 / ${ms(d.cost.automatic_differentiation.seconds)}`} testId="prdc-ad-cost" note={d.cost.automatic_differentiation.note} />
+            <Tile label="有限差分" value={`${d.cost.finite_difference.valuations} 回 / ${ms(d.cost.finite_difference.seconds)}`} testId="prdc-fd-cost" note={d.cost.finite_difference.note} />
+            <Tile label="ネットワーク" value={ms(d.cost.network.seconds)} testId="prdc-net-cost" note={d.cost.network.note} />
+          </div>
+          <div className="table-wrap">
+            <table className="data">
+              <caption>微分：rmql の自動微分、有限差分、ネットワーク</caption>
+              <thead><tr><th scope="col">項目</th><th scope="col">単位</th><th scope="col" className="num">自動微分</th><th scope="col" className="num">有限差分</th><th scope="col" className="num">ネットワーク</th></tr></thead>
+              <tbody>
+                {d.derivatives.map((r) => (
+                  <tr key={r.item} data-testid={`prdc-ad-derivative-${r.order}`}>
+                    <th scope="row">{r.item}</th><td>{r.unit}</td><td className="num">{yen(r.automatic_differentiation)}</td>
+                    <td className="num">{r.finite_difference === null ? "—" : yen(r.finite_difference)}</td><td className="num">{yen(r.network)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="note">{d.conventions.automatic_differentiation}。{d.conventions.finite_difference}。{d.conventions.seconds}。　<Tag id={d.response.request_id} /></p>
+        </>
+      ) : null}
     </>
   );
 }

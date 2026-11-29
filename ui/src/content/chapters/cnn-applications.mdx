@@ -1,4 +1,4 @@
-import { PrdcSurrogateLive, PrdcSurrogateResults } from "../../components/cnn/prdcSurrogate";
+import { PrdcAdLive, PrdcSurrogateLive, PrdcSurrogateResults } from "../../components/cnn/prdcSurrogate";
 
 # CNNによるモデルキャリブレーションと近似の設計（Hull–White・MBS・CLO）
 
@@ -25,5 +25,11 @@ import { PrdcSurrogateLive, PrdcSurrogateResults } from "../../components/cnn/pr
 上のタイルはネットワークの PV と誤差、下の表は 1 階微分（デルタ、ベガ、金利の DV01）と 2 階微分（ガンマ、Vanna、ボルガ）である。範囲の中でも、微分の相対誤差は PV より大きい。範囲の外へ動かすと、警告が出て、どちらも誤差が大きくなる。
 
 <PrdcSurrogateLive />
+
+<h3 id="12.5.2">12.5.2 同じ入力での自動微分</h3>
+
+同じ 4 項目を入れる。範囲は上と同じである。自動微分は 1 回の評価で 1 階と 2 階の微分を返し、有限差分は PV だけを 8 回評価して 1 階微分を求める（2 階微分は求めない）。タイルで評価の回数と所要時間を、表で 3 通りの値を比べる。
+
+<PrdcAdLive />
 
 <p className="ref">理論・導出：Coral-Book 補論B</p>

@@ -41,3 +41,17 @@ export const fetchPrdcSurrogate = (request: PrdcSurrogateRequest, options: Optio
 export function fetchPrdcSurrogateSummary(options: Options = {}): Promise<PrdcSurrogateSummary> {
   return call<PrdcSurrogateSummary>("/api/cnn/prdc-summary", { method: "GET" }, options.requestId ?? newRequestId(), options);
 }
+
+// The same four inputs valued by rmql with automatic differentiation, against finite differences and the network (POST /api/cnn/prdc-ad).
+export interface PrdcAdRow { item: string; unit: string; order: 1 | 2; automatic_differentiation: number; finite_difference: number | null; network: number }
+export interface PrdcAdCost { valuations: number; seconds: number; note: string }
+export interface PrdcAdResponse {
+  inputs: { spot: number; volatilityPct: number; domesticShiftBp: number; foreignShiftBp: number };
+  value: number;
+  derivatives: PrdcAdRow[];
+  cost: { automatic_differentiation: PrdcAdCost; finite_difference: PrdcAdCost; network: PrdcAdCost };
+  in_range: boolean;
+  conventions: { automatic_differentiation: string; finite_difference: string; seconds: string };
+  response: ResponseStamp;
+}
+export const fetchPrdcAd = (request: PrdcSurrogateRequest, options: Options = {}) => post<PrdcAdResponse>("/api/cnn/prdc-ad", request, options);

@@ -356,7 +356,8 @@ handle <- function(req) {
   for (p16 in list(list("/api/lookback", lookback_compute), list("/api/convertible", convertible_compute), list("/api/mscb", mscb_compute),
                     list("/api/mbs/state", mbs_state_compute), list("/api/prdc/tarn", prdc_tarn_compute),
                     list("/api/cnn/bs-surrogate", bs_surrogate_compute),
-                    list("/api/cnn/prdc-surrogate", prdc_surrogate_compute))) {
+                    list("/api/cnn/prdc-surrogate", prdc_surrogate_compute),
+                    list("/api/cnn/prdc-ad", prdc_ad_compute))) {
     if (identical(path, p16[[1]])) {
       if (method != "POST") return(json_response(405, list(error = "Use POST with a JSON body (every field is optional), for example {}.")))
       return(p16_post(req, p16[[2]]))
